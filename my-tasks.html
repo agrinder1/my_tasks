@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="My Tasks" />
+<title>My Tasks</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0d0d12; font-family: 'Palatino Linotype', Palatino, serif; color: #e2d9f3; height: 100vh; overflow: hidden; }
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: #0a0a0f; }
+  ::-webkit-scrollbar-thumb { background: #2d1b4e; border-radius: 2px; }
+  select option { background: #130d22; color: #c084fc; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect } = React;
+
+const CATEGORIES = ["Work", "Big Goals", "Day to Day"];
+const STATUSES = ["To Do", "In Progress", "Done"];
+const CAT_ICONS = { "Work": "◈", "Big Goals": "◎", "Day to Day": "◇" };
+const CAT_COLORS = { "Work": "#c084fc", "Big Goals": "#e879f9", "Day to Day": "#818cf8" };
+const STATUS_STYLES = {
+  "To Do":       { bg: "rgba(160,100,255,0.12)", text: "#c084fc", dot: "#a855f7" },
+  "In Progress": { bg: "rgba(232,180,255,0.15)", text: "#e879f9", dot: "#d946ef" },
+  "Done":        { bg: "rgba(100,255,180,0.1)",  text: "#6ee7b7", dot: "#34d399" },
+};
+
+const generateId = () => Math.random().toString(36).substr(2, 9);
+const TASKS_KEY = "mytasks-v1-tasks";
+const APIKEY_KEY = "mytasks-v1-apikey";
+
+function loadTasks() {
+  try { return JSON.parse(localStorage.getItem(TASKS_KEY) || "[]"); } catch { return []; }
+}
+function saveTasks(tasks) {
+  try { localStorage.setItem(TASKS_KEY, JSON.stringify(tasks)); } catch {}
+}
+function loadApiKey() {
+  try { return localStorage.getItem(APIKEY_KEY) || ""; } catch { return ""; }
+}
+function saveApiKey(key) {
+  try { localStorage.setItem(APIKEY_KEY, key); } catch {}
+}
+
+async function getAIFeedback(task, apiKey) {
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true"
+    },
+    body: JSON.stringify({
+      model: "claude-sonnet-4-20250514",
+      max_tokens: 300,
+      messages: [{ role: "user", content: `You are a sharp, concise productivity coach. A user has a task in the "${task.category}" category.\n\nTask: "${task.title}"\nStatus: "${task.status}"\nNotes: "${task.notes || "none"}"\n\nGive 2-3 sentences of genuinely useful, specific feedback. Next steps, blockers, reframing, or encouragement. Direct and practical. No fluff.` }],
+    }),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.error?.message || "API error");
+  }
+  const data = await response.json();
+  return data.content?.find(b => b.type === "text")?.text || "No feedback available.";
+}
+
+function ApiKeyModal({ onSave }) {
+  const [key, setKey] = useState("");
+  return (
+    <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.85)", display:"flex", alignItems:"center", justifyContent:"center", zIndex:1000, padding:24 }}>
+      <div style={{ background:"#110c1e", border:"1px solid #3b1f6e", borderRadius:14, padding:32, maxWidth:440, width:"100%", boxShadow:"0 0 60px rgba(109,40,217,0.3)" }}>
+        <div style={{ fontSize:10, letterSpacing:4, color:"#6d28d9", textTransform:"uppercase", marginBottom:16 }}>✦ Setup</div>
+        <h2 style={{ fontSize:20, fontWeight:400, color:"#e9d5ff", marginBottom:12 }}>Enter your Anthropic API Key</h2>
+        <p style={{ fontSize:13, color:"#5b3a8a", lineHeight:1.7, marginBottom:20 }}>
+          Your key is saved locally in your browser and never sent anywhere except directly to Anthropic's API for the AI feedback feature.
+          Get a key at <a href="https://console.anthropic.com" target="_blank" style={{ color:"#7c3aed" }}>console.anthropic.com</a>.
+        </p>
+        <input
+          type="password"
+          value={key}
+          onChange={e => setKey(e.target.value)}
+          onKeyDown={e => { if (e.key === "Enter" && key.trim()) onSave(key.trim()); }}
+          placeholder="sk-ant-..."
+          style={{ width:"100%", padding:"10px 14px", background:"#0a0812", border:"1px solid #2d1b4e", borderRadius:8, color:"#c4b5fd", fontSize:13, outline:"none", fontFamily:"inherit", marginBottom:16 }}
+        />
+        <div style={{ display:"flex", gap:10 }}>
+          <button onClick={() => onSave("")}
+            style={{ flex:1, padding:"9px", background:"transparent", border:"1px solid #1e1030", borderRadius:7, cursor:"pointer", fontSize:12, color:"#3b1f6e", fontFamily:"inherit" }}>
+            Skip for now
+          </button>
+          <button onClick={() => key.trim() && onSave(key.trim())} disabled={!key.trim()}
+            style={{ flex:2, padding:"9px", background: key.trim() ? "linear-gradient(135deg,#7c3aed,#5b21b6)" : "#1a0f2e", border:"none", borderRadius:7, cursor: key.trim() ? "pointer" : "default", fontSize:12, color: key.trim() ? "#fff" : "#2d1b4e", fontFamily:"inherit", boxShadow: key.trim() ? "0 0 16px rgba(124,58,237,0.3)" : "none" }}>
+            Save & Continue
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  const [tasks, setTasks] = useState(() => loadTasks());
+  const [apiKey, setApiKey] = useState(() => loadApiKey());
+  const [showApiModal, setShowApiModal] = useState(false);
+  const [view, setView] = useState("list");
+  const [activeCategory, setActiveCategory] = useState("Work");
+  const [activeStatus, setActiveStatus] = useState("All");
+  const [showNewTask, setShowNewTask] = useState(false);
+  const [newTask, setNewTask] = useState({ title:"", notes:"", status:"To Do" });
+  const [expandedTask, setExpandedTask] = useState(null);
+  const [editingNote, setEditingNote] = useState(null);
+  const [noteText, setNoteText] = useState("");
+  const [aiFeedback, setAiFeedback] = useState({});
+  const [aiLoading, setAiLoading] = useState({});
+  const [aiError, setAiError] = useState({});
+
+  useEffect(() => { saveTasks(tasks); }, [tasks]);
+
+  const filteredTasks = tasks.filter(t =>
+    t.category === activeCategory && (activeStatus === "All" || t.status === activeStatus)
+  );
+
+  const catCounts = CATEGORIES.reduce((acc, cat) => {
+    acc[cat] = tasks.filter(t => t.category === cat).length; return acc;
+  }, {});
+
+  const statusCounts = STATUSES.reduce((acc, s) => {
+    acc[s] = tasks.filter(t => t.category === activeCategory && t.status === s).length; return acc;
+  }, {});
+
+  function addTask() {
+    if (!newTask.title.trim()) return;
+    const t = { id: generateId(), ...newTask, category: activeCategory, createdAt: Date.now() };
+    setTasks(prev => [...prev, t]);
+    setNewTask({ title:"", notes:"", status:"To Do" });
+    setShowNewTask(false);
+  }
+
+  function updateTask(tid, changes) {
+    setTasks(prev => prev.map(t => t.id === tid ? { ...t, ...changes } : t));
+  }
+
+  function cycleStatus(task) {
+    const next = STATUSES[(STATUSES.indexOf(task.status) + 1) % STATUSES.length];
+    updateTask(task.id, { status: next });
+  }
+
+  function deleteTask(tid) {
+    setTasks(prev => prev.filter(t => t.id !== tid));
+    setExpandedTask(null);
+  }
+
+  function saveNote(tid) { updateTask(tid, { notes: noteText }); setEditingNote(null); }
+
+  function handleSaveApiKey(key) {
+    setApiKey(key);
+    saveApiKey(key);
+    setShowApiModal(false);
+  }
+
+  async function requestAIFeedback(task) {
+    if (!apiKey) { setShowApiModal(true); return; }
+    setAiLoading(l => ({ ...l, [task.id]: true }));
+    setAiFeedback(f => ({ ...f, [task.id]: null }));
+    setAiError(e => ({ ...e, [task.id]: null }));
+    try {
+      const fb = await getAIFeedback(task, apiKey);
+      setAiFeedback(f => ({ ...f, [task.id]: fb }));
+    } catch(err) {
+      setAiError(e => ({ ...e, [task.id]: err.message || "Something went wrong." }));
+    }
+    setAiLoading(l => ({ ...l, [task.id]: false }));
+  }
+
+  const TaskCard = ({ task }) => {
+    const sc = STATUS_STYLES[task.status];
+    const isExpanded = expandedTask === task.id;
+    const feedback = aiFeedback[task.id];
+    const loading = aiLoading[task.id];
+    const error = aiError[task.id];
+
+    return (
+      <div style={{ background:"#0f0b1c", border:`1px solid ${isExpanded ? "#3b1f6e" : "#150f28"}`, borderRadius:10, marginBottom:10, overflow:"hidden", transition:"all 0.2s", boxShadow: isExpanded ? "0 0 24px rgba(109,40,217,0.15)" : "none" }}>
+        <div style={{ display:"flex", alignItems:"center", padding:"13px 18px", gap:12 }}>
+          <button onClick={() => cycleStatus(task)} title="Click to cycle status"
+            style={{ display:"flex", alignItems:"center", gap:6, padding:"3px 10px", background:sc.bg, border:"none", borderRadius:20, cursor:"pointer", fontSize:10, color:sc.text, whiteSpace:"nowrap", fontFamily:"inherit", letterSpacing:0.5 }}>
+            <span style={{ width:6, height:6, borderRadius:"50%", background:sc.dot, display:"inline-block", boxShadow:`0 0 5px ${sc.dot}` }} />
+            {task.status}
+          </button>
+          <span onClick={() => setExpandedTask(isExpanded ? null : task.id)}
+            style={{ flex:1, fontSize:14, color: task.status==="Done" ? "#3b1f6e" : "#ddd6fe", textDecoration: task.status==="Done" ? "line-through" : "none", cursor:"pointer", letterSpacing:0.3 }}>
+            {task.title}
+          </span>
+          {task.notes && <span style={{ fontSize:10, color:"#2d1b4e" }}>📝</span>}
+          {feedback && <span style={{ fontSize:10, color:"#7c3aed" }}>✦</span>}
+          <button onClick={() => setExpandedTask(isExpanded ? null : task.id)}
+            style={{ background:"none", border:"none", cursor:"pointer", color:"#2d1b4e", fontSize:12 }}>
+            {isExpanded ? "▲" : "▼"}
+          </button>
+        </div>
+
+        {isExpanded && (
+          <div style={{ padding:"4px 18px 18px", borderTop:"1px solid #150f28" }}>
+            <div style={{ marginTop:14 }}>
+              <div style={{ fontSize:10, letterSpacing:2, color:"#3b1f6e", textTransform:"uppercase", marginBottom:8 }}>Notes</div>
+              {editingNote === task.id ? (
+                <div>
+                  <textarea autoFocus value={noteText} onChange={e => setNoteText(e.target.value)} rows={4}
+                    style={{ width:"100%", padding:"10px 12px", fontSize:13, border:"1px solid #2d1b4e", borderRadius:7, outline:"none", fontFamily:"inherit", color:"#c4b5fd", resize:"vertical", boxSizing:"border-box", background:"#0a0812", lineHeight:1.7 }} />
+                  <div style={{ display:"flex", gap:8, marginTop:8 }}>
+                    <button onClick={() => saveNote(task.id)} style={{ padding:"5px 14px", background:"linear-gradient(135deg,#7c3aed,#5b21b6)", color:"#fff", border:"none", borderRadius:5, cursor:"pointer", fontSize:11, fontFamily:"inherit" }}>Save</button>
+                    <button onClick={() => setEditingNote(null)} style={{ padding:"5px 12px", background:"transparent", border:"1px solid #1e1030", borderRadius:5, cursor:"pointer", fontSize:11, fontFamily:"inherit", color:"#3b1f6e" }}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div onClick={() => { setEditingNote(task.id); setNoteText(task.notes || ""); }}
+                  style={{ minHeight:42, padding:"10px 12px", background:"#0a0812", borderRadius:7, fontSize:13, color: task.notes ? "#a78bfa" : "#1e1030", cursor:"text", lineHeight:1.7, whiteSpace:"pre-wrap", border:"1px solid #150f28" }}>
+                  {task.notes || "Click to add notes…"}
+                </div>
+              )}
+            </div>
+
+            <div style={{ marginTop:18 }}>
+              <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:10 }}>
+                <div style={{ fontSize:10, letterSpacing:2, color:"#4c1d95", textTransform:"uppercase" }}>✦ AI Feedback</div>
+                <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+                  {apiKey && <button onClick={() => setShowApiModal(true)} title="Change API key"
+                    style={{ fontSize:9, color:"#2d1b4e", background:"none", border:"none", cursor:"pointer", fontFamily:"inherit", letterSpacing:1 }}>⚙ key</button>}
+                  <button onClick={() => requestAIFeedback(task)} disabled={loading}
+                    style={{ padding:"5px 16px", background: loading ? "transparent" : "linear-gradient(135deg,#6d28d9,#4c1d95)", color: loading ? "#3b1f6e" : "#e9d5ff", border:"1px solid #3b1f6e", borderRadius:20, cursor: loading ? "default" : "pointer", fontSize:10, fontFamily:"inherit", letterSpacing:1, boxShadow: loading ? "none" : "0 0 12px rgba(109,40,217,0.35)", transition:"all 0.2s" }}>
+                    {loading ? "thinking…" : !apiKey ? "Setup Key" : feedback ? "↺ Refresh" : "Ask Claude"}
+                  </button>
+                </div>
+              </div>
+              {loading && <div style={{ padding:"12px 14px", background:"#0a0812", borderRadius:7, border:"1px solid #150f28", fontSize:13, color:"#3b1f6e", fontStyle:"italic", letterSpacing:1 }}>◎ Claude is thinking…</div>}
+              {error && !loading && <div style={{ padding:"12px 14px", background:"#0a0812", borderRadius:7, border:"1px solid #3b1212", fontSize:12, color:"#7f1d1d" }}>⚠ {error}</div>}
+              {feedback && !loading && (
+                <div style={{ padding:"16px 18px", background:"linear-gradient(135deg,#0d0a1a,#110c22)", borderRadius:8, border:"1px solid #2d1b4e", fontSize:13, color:"#c4b5fd", lineHeight:1.8, whiteSpace:"pre-wrap" }}>
+                  <span style={{ color:"#7c3aed", marginRight:8, fontSize:14 }}>✦</span>{feedback}
+                </div>
+              )}
+              {!feedback && !loading && !error && (
+                <div style={{ padding:"10px 14px", background:"#0a0812", borderRadius:7, border:"1px dashed #150f28", fontSize:12, color:"#2d1b4e", fontStyle:"italic" }}>
+                  {apiKey ? "Get Claude's take — next steps, blockers, or a fresh perspective." : "Add your Anthropic API key to enable AI feedback."}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display:"flex", justifyContent:"flex-end", marginTop:16 }}>
+              <button onClick={() => deleteTask(task.id)}
+                style={{ padding:"4px 12px", background:"transparent", border:"1px solid #2a1212", borderRadius:5, cursor:"pointer", fontSize:10, color:"#6b1d1d", fontFamily:"inherit", letterSpacing:0.5 }}>
+                Delete task
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div style={{ display:"flex", height:"100vh", fontFamily:"'Palatino Linotype', Palatino, serif", background:"#0d0d12", color:"#e2d9f3" }}>
+
+      {showApiModal && <ApiKeyModal onSave={handleSaveApiKey} />}
+
+      {/* Sidebar */}
+      <div style={{ width:210, background:"#0a0a0f", borderRight:"1px solid #150f28", display:"flex", flexDirection:"column", padding:"28px 0", flexShrink:0 }}>
+        <div style={{ padding:"0 18px 20px", fontSize:10, letterSpacing:4, color:"#6d28d9", textTransform:"uppercase" }}>◈ My Tasks</div>
+
+        <div style={{ padding:"0 12px 20px", borderBottom:"1px solid #150f28" }}>
+          <div style={{ fontSize:10, letterSpacing:3, color:"#3b1f6e", textTransform:"uppercase", marginBottom:10, padding:"0 6px" }}>View</div>
+          {[{ id:"list", label:"◧ List View" }, { id:"outline", label:"☰ Outline View" }].map(v => (
+            <div key={v.id} onClick={() => setView(v.id)}
+              style={{ padding:"8px 10px", marginBottom:3, borderRadius:7, cursor:"pointer",
+                background: view===v.id ? "linear-gradient(135deg,#2d1b4e,#1a0f32)" : "transparent",
+                color: view===v.id ? "#c084fc" : "#5b3a8a",
+                border: view===v.id ? "1px solid #4c1d95" : "1px solid transparent",
+                fontSize:13, transition:"all 0.2s" }}>
+              {v.label}
+            </div>
+          ))}
+        </div>
+
+        {view === "list" && (
+          <div style={{ padding:"18px 12px 0" }}>
+            <div style={{ fontSize:10, letterSpacing:3, color:"#3b1f6e", textTransform:"uppercase", marginBottom:10, padding:"0 6px" }}>Category</div>
+            {CATEGORIES.map(cat => (
+              <div key={cat} onClick={() => { setActiveCategory(cat); setShowNewTask(false); setExpandedTask(null); }}
+                style={{ padding:"8px 10px", marginBottom:3, borderRadius:7, cursor:"pointer",
+                  background: activeCategory===cat ? "linear-gradient(135deg,#2d1b4e,#1a0f32)" : "transparent",
+                  color: activeCategory===cat ? "#c084fc" : "#5b3a8a",
+                  border: activeCategory===cat ? "1px solid #4c1d95" : "1px solid transparent",
+                  display:"flex", alignItems:"center", justifyContent:"space-between", fontSize:13, transition:"all 0.2s" }}>
+                <span>{CAT_ICONS[cat]} {cat}</span>
+                <span style={{ fontSize:10, background:"#130d22", padding:"1px 7px", borderRadius:10, color:"#4c1d95" }}>{catCounts[cat]}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div style={{ marginTop:"auto", padding:"20px 18px 0", borderTop:"1px solid #150f28" }}>
+          <div style={{ fontSize:11, color:"#2d1b4e", letterSpacing:1 }}>{tasks.length} total tasks</div>
+          <div style={{ fontSize:11, color:"#2d1b4e", marginTop:4, letterSpacing:1 }}>{tasks.filter(t=>t.status==="Done").length} completed</div>
+          <button onClick={() => setShowApiModal(true)}
+            style={{ marginTop:12, width:"100%", padding:"6px", background:"transparent", border:"1px solid #1e1030", borderRadius:6, cursor:"pointer", fontSize:10, color: apiKey ? "#4c1d95" : "#6d28d9", fontFamily:"inherit", letterSpacing:1 }}>
+            {apiKey ? "✦ API Key set" : "⚙ Set API Key"}
+          </button>
+        </div>
+      </div>
+
+      {/* Main */}
+      <div style={{ flex:1, display:"flex", flexDirection:"column", overflow:"hidden" }}>
+
+        {/* Outline View */}
+        {view === "outline" && (
+          <div style={{ flex:1, overflowY:"auto", padding:"32px 40px" }}>
+            <h1 style={{ margin:"0 0 6px", fontSize:22, fontWeight:400, color:"#e9d5ff", letterSpacing:0.5 }}>Outline</h1>
+            <div style={{ fontSize:12, color:"#3b1f6e", marginBottom:32, letterSpacing:1 }}>All tasks by category &amp; status</div>
+            {CATEGORIES.map(cat => {
+              const catTasks = tasks.filter(t => t.category === cat);
+              if (!catTasks.length) return null;
+              return (
+                <div key={cat} style={{ marginBottom:36 }}>
+                  <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:14 }}>
+                    <span style={{ fontSize:16, color: CAT_COLORS[cat] }}>{CAT_ICONS[cat]}</span>
+                    <span style={{ fontSize:16, color: CAT_COLORS[cat], letterSpacing:1 }}>{cat}</span>
+                    <span style={{ fontSize:10, background:"#130d22", padding:"2px 9px", borderRadius:10, color:"#4c1d95", border:"1px solid #1e1030" }}>{catTasks.length}</span>
+                    <div style={{ flex:1, height:1, background:"linear-gradient(to right, #1e1030, transparent)" }} />
+                  </div>
+                  {STATUSES.map(status => {
+                    const st = catTasks.filter(t => t.status === status);
+                    if (!st.length) return null;
+                    const sc = STATUS_STYLES[status];
+                    return (
+                      <div key={status} style={{ marginBottom:16, paddingLeft:20 }}>
+                        <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:8 }}>
+                          <span style={{ width:5, height:5, borderRadius:"50%", background:sc.dot, display:"inline-block", boxShadow:`0 0 5px ${sc.dot}` }} />
+                          <span style={{ fontSize:10, color:sc.text, letterSpacing:2, textTransform:"uppercase" }}>{status}</span>
+                          <span style={{ fontSize:10, color:"#2d1b4e" }}>({st.length})</span>
+                        </div>
+                        {st.map(task => (
+                          <div key={task.id} style={{ display:"flex", alignItems:"flex-start", gap:10, padding:"7px 12px", marginBottom:3, borderRadius:6, background:"#0f0b1c", border:"1px solid #150f28" }}>
+                            <span style={{ color:"#2d1b4e", fontSize:11, marginTop:2, flexShrink:0 }}>—</span>
+                            <div style={{ flex:1 }}>
+                              <div style={{ fontSize:13, color: task.status==="Done" ? "#3b1f6e" : "#ddd6fe", textDecoration: task.status==="Done" ? "line-through" : "none" }}>{task.title}</div>
+                              {task.notes && <div style={{ fontSize:11, color:"#4c1d95", marginTop:3, lineHeight:1.5 }}>{task.notes}</div>}
+                            </div>
+                            <button onClick={() => cycleStatus(task)}
+                              style={{ fontSize:9, padding:"2px 8px", background:sc.bg, border:"none", borderRadius:10, color:sc.text, cursor:"pointer", fontFamily:"inherit", whiteSpace:"nowrap", flexShrink:0 }}>
+                              {task.status}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+            {tasks.length === 0 && (
+              <div style={{ textAlign:"center", color:"#2d1b4e", marginTop:80 }}>
+                <div style={{ fontSize:40, marginBottom:12, opacity:0.3 }}>◎</div>
+                <div style={{ fontSize:13, letterSpacing:2 }}>No tasks yet — switch to List View to add some</div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* List View */}
+        {view === "list" && (
+          <>
+            <div style={{ padding:"24px 32px 0", borderBottom:"1px solid #150f28", background:"#0d0d12" }}>
+              <div style={{ display:"flex", alignItems:"flex-start", justifyContent:"space-between", marginBottom:16 }}>
+                <div>
+                  <h1 style={{ margin:0, fontSize:24, fontWeight:400, letterSpacing:0.5, color:"#e9d5ff" }}>
+                    {CAT_ICONS[activeCategory]} {activeCategory}
+                  </h1>
+                  <div style={{ fontSize:12, color:"#3b1f6e", marginTop:4, letterSpacing:1 }}>
+                    {statusCounts["To Do"]} to do · {statusCounts["In Progress"]} in progress · {statusCounts["Done"]} done
+                  </div>
+                </div>
+                <button onClick={() => { setShowNewTask(true); setNewTask({ title:"", notes:"", status:"To Do" }); }}
+                  style={{ padding:"8px 20px", background:"linear-gradient(135deg,#7c3aed,#5b21b6)", color:"#fff", border:"none", borderRadius:7, cursor:"pointer", fontSize:12, fontFamily:"inherit", letterSpacing:1, boxShadow:"0 0 20px rgba(124,58,237,0.25)" }}>
+                  + Add Task
+                </button>
+              </div>
+              <div style={{ display:"flex" }}>
+                {["All", ...STATUSES].map(s => (
+                  <button key={s} onClick={() => setActiveStatus(s)}
+                    style={{ padding:"7px 16px", background:"transparent", border:"none",
+                      borderBottom: activeStatus===s ? "2px solid #7c3aed" : "2px solid transparent",
+                      cursor:"pointer", fontSize:12, color: activeStatus===s ? "#c084fc" : "#3b1f6e",
+                      fontFamily:"inherit", letterSpacing:0.5, marginBottom:-1 }}>
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ flex:1, overflowY:"auto", padding:"24px 32px" }}>
+              {showNewTask && (
+                <div style={{ background:"#110c1e", border:"1px solid #2d1b4e", borderRadius:10, padding:20, marginBottom:16, boxShadow:"0 0 30px rgba(124,58,237,0.12)" }}>
+                  <input autoFocus value={newTask.title} onChange={e => setNewTask(t => ({ ...t, title:e.target.value }))}
+                    onKeyDown={e => { if(e.key==="Enter") addTask(); if(e.key==="Escape") setShowNewTask(false); }}
+                    placeholder="Task title…"
+                    style={{ width:"100%", padding:"8px 0", fontSize:15, border:"none", borderBottom:"1px solid #1e1030", outline:"none", background:"transparent", fontFamily:"inherit", color:"#e9d5ff", boxSizing:"border-box" }} />
+                  <textarea value={newTask.notes} onChange={e => setNewTask(t => ({ ...t, notes:e.target.value }))}
+                    placeholder="Notes (optional)…" rows={2}
+                    style={{ width:"100%", marginTop:12, padding:"6px 0", fontSize:13, border:"none", borderBottom:"1px solid #1e1030", outline:"none", background:"transparent", fontFamily:"inherit", color:"#5b3a8a", resize:"none", boxSizing:"border-box" }} />
+                  <div style={{ display:"flex", gap:8, marginTop:14, alignItems:"center" }}>
+                    <select value={newTask.status} onChange={e => setNewTask(t => ({ ...t, status:e.target.value }))}
+                      style={{ padding:"5px 10px", border:"1px solid #1e1030", borderRadius:5, fontSize:11, fontFamily:"inherit", background:"#130d22", color:"#c084fc", outline:"none" }}>
+                      {STATUSES.map(s => <option key={s}>{s}</option>)}
+                    </select>
+                    <div style={{ flex:1 }} />
+                    <button onClick={() => setShowNewTask(false)} style={{ padding:"6px 14px", background:"transparent", border:"1px solid #1e1030", borderRadius:6, cursor:"pointer", fontSize:12, fontFamily:"inherit", color:"#3b1f6e" }}>Cancel</button>
+                    <button onClick={addTask} style={{ padding:"6px 18px", background:"linear-gradient(135deg,#7c3aed,#5b21b6)", color:"#fff", border:"none", borderRadius:6, cursor:"pointer", fontSize:12, fontFamily:"inherit" }}>Save</button>
+                  </div>
+                </div>
+              )}
+              {filteredTasks.length === 0 && !showNewTask && (
+                <div style={{ textAlign:"center", color:"#2d1b4e", marginTop:60, fontSize:13, letterSpacing:1 }}>No tasks here yet</div>
+              )}
+              {filteredTasks.map(task => <TaskCard key={task.id} task={task} />)}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
